@@ -81,6 +81,34 @@ def get_char_roster_id(handle, rdram_base: int, char_ptr: int) -> int | None:
     return read_u16(handle, rdram_base + char_ptr + OFF_CHAR_ID)
 
 
+def find_player_slots(handle, rdram_base: int) -> tuple[int | None, list[int]]:
+    """Find the g_pChar index for P1 and all opponent indices.
+
+    Returns (p1_index, [opponent_indices]) by reading each character's
+    match slot field (OFF_CHAR_SLOT = 0x390). Slot 0 = P1 position.
+    Characters with slot > 0 that aren't the referee are opponents.
+    """
+    n = get_num_chars(handle, rdram_base)
+    p1_idx = None
+    opp_idxs = []
+    for i in range(min(n, 8)):
+        ptr = get_char_ptr(handle, rdram_base, i)
+        if ptr is None:
+            continue
+        slot = read_u32(handle, rdram_base + ptr + OFF_CHAR_SLOT)
+        if slot is None:
+            continue
+        if slot == 0:
+            p1_idx = i
+        elif slot <= 7:
+            opp_idxs.append(i)
+    if p1_idx is None:
+        p1_idx = 0
+    if not opp_idxs:
+        opp_idxs = [i for i in range(min(n, 8)) if i != p1_idx]
+    return p1_idx, opp_idxs
+
+
 # --- Cheat Functions ---
 
 def freeze_health(handle, rdram_base: int, slot: int) -> bool:
@@ -212,8 +240,10 @@ def read_match_info(handle, rdram_base: int) -> dict:
         if ptr is None:
             chars.append(None)
             continue
+        match_slot = read_u32(handle, rdram_base + ptr + OFF_CHAR_SLOT)
         char_info = {
-            "slot": i,
+            "index": i,
+            "match_slot": match_slot,
             "ptr": ptr,
             "roster_id": get_char_roster_id(handle, rdram_base, ptr),
         }

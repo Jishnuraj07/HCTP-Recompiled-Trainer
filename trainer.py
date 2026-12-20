@@ -15,7 +15,7 @@ from memory import find_process, open_process, close_process, find_rdram_base
 from cheats import (
     freeze_health, max_spirit, drain_spirit,
     max_damage_opponent, restore_stamina, set_money,
-    read_match_info, get_num_chars,
+    read_match_info, get_num_chars, find_player_slots,
     fill_smackdown_meter, drain_smackdown_meter,
     easy_reversal, weaken_opponent_reversal,
     infinite_finisher, no_count_out,
@@ -132,11 +132,11 @@ class TrainerApp:
         btn_row2 = tk.Frame(p1_inner, bg="#16213e")
         btn_row2.pack(fill="x", pady=4)
         ttk.Button(btn_row2, text="Heal Now", style="Cheat.TButton",
-                   command=lambda: self._one_shot(freeze_health, 0)).pack(side="left", padx=5)
+                   command=lambda: self._one_shot(freeze_health, self._get_p1_slot())).pack(side="left", padx=5)
         ttk.Button(btn_row2, text="Fill SmackDown!", style="Cheat.TButton",
-                   command=lambda: self._one_shot(fill_smackdown_meter, 0)).pack(side="left", padx=5)
+                   command=lambda: self._one_shot(fill_smackdown_meter, self._get_p1_slot())).pack(side="left", padx=5)
         ttk.Button(btn_row2, text="Fill Stamina", style="Cheat.TButton",
-                   command=lambda: self._one_shot(restore_stamina, 0)).pack(side="left", padx=5)
+                   command=lambda: self._one_shot(restore_stamina, self._get_p1_slot())).pack(side="left", padx=5)
 
         # Opponent cheats
         opp_frame = ttk.LabelFrame(self.root, text=" Opponent ", style="Section.TLabelframe")
@@ -147,11 +147,11 @@ class TrainerApp:
         opp_row = tk.Frame(opp_inner, bg="#16213e")
         opp_row.pack(fill="x", pady=2)
         ttk.Button(opp_row, text="One-Hit KO [F4]", style="Cheat.TButton",
-                   command=lambda: self._one_shot(max_damage_opponent, 1)).pack(side="left", padx=5)
+                   command=self._ko_first_opponent).pack(side="left", padx=5)
         ttk.Button(opp_row, text="Drain SmackDown!", style="Cheat.TButton",
-                   command=lambda: self._one_shot(drain_smackdown_meter, 1)).pack(side="left", padx=5)
+                   command=self._drain_first_opponent).pack(side="left", padx=5)
         ttk.Button(opp_row, text="Weaken Reversals", style="Cheat.TButton",
-                   command=lambda: self._one_shot(weaken_opponent_reversal, 1)).pack(side="left", padx=5)
+                   command=self._weaken_first_opponent).pack(side="left", padx=5)
 
         opp_row2 = tk.Frame(opp_inner, bg="#16213e")
         opp_row2.pack(fill="x", pady=2)
@@ -160,7 +160,7 @@ class TrainerApp:
         ttk.Button(opp_row2, text="Drain All SmackDown!", style="Cheat.TButton",
                    command=self._drain_all_opponents).pack(side="left", padx=5)
         ttk.Button(opp_row2, text="Heal Opponent", style="Cheat.TButton",
-                   command=lambda: self._one_shot(freeze_health, 1)).pack(side="left", padx=5)
+                   command=self._heal_first_opponent).pack(side="left", padx=5)
 
         # Match Rules & Season
         rules_frame = ttk.LabelFrame(self.root, text=" Match Rules & Season ", style="Section.TLabelframe")
@@ -191,7 +191,7 @@ class TrainerApp:
         self.root.bind("<F1>", lambda e: self._toggle_var(self.p1_health_var, self._toggle_p1_health))
         self.root.bind("<F2>", lambda e: self._toggle_var(self.p1_spirit_var, self._toggle_p1_spirit))
         self.root.bind("<F3>", lambda e: self._toggle_var(self.p1_stamina_var, self._toggle_p1_stamina))
-        self.root.bind("<F4>", lambda e: self._one_shot(max_damage_opponent, 1))
+        self.root.bind("<F4>", lambda e: self._ko_first_opponent())
         self.root.bind("<F5>", lambda e: self._max_money())
         self.root.bind("<F6>", lambda e: self._toggle_var(self.p1_finisher_var, self._toggle_p1_finisher))
         self.root.bind("<F7>", lambda e: self._toggle_var(self.p1_reversal_var, self._toggle_easy_reversal))
@@ -294,19 +294,45 @@ class TrainerApp:
         else:
             self.status_label.config(text="No count-out failed", style="Status.TLabel")
 
+    def _ko_first_opponent(self):
+        if not self._check_attached():
+            return
+        opps = self._get_opp_slots()
+        if opps:
+            self._one_shot(max_damage_opponent, opps[0])
+
+    def _drain_first_opponent(self):
+        if not self._check_attached():
+            return
+        opps = self._get_opp_slots()
+        if opps:
+            self._one_shot(drain_smackdown_meter, opps[0])
+
+    def _weaken_first_opponent(self):
+        if not self._check_attached():
+            return
+        opps = self._get_opp_slots()
+        if opps:
+            self._one_shot(weaken_opponent_reversal, opps[0])
+
+    def _heal_first_opponent(self):
+        if not self._check_attached():
+            return
+        opps = self._get_opp_slots()
+        if opps:
+            self._one_shot(freeze_health, opps[0])
+
     def _ko_all_opponents(self):
         if not self._check_attached():
             return
-        n = get_num_chars(self.handle, self.rdram_base)
-        for i in range(1, min(n, 8)):
-            max_damage_opponent(self.handle, self.rdram_base, i)
+        for opp in self._get_opp_slots():
+            max_damage_opponent(self.handle, self.rdram_base, opp)
 
     def _drain_all_opponents(self):
         if not self._check_attached():
             return
-        n = get_num_chars(self.handle, self.rdram_base)
-        for i in range(1, min(n, 8)):
-            drain_smackdown_meter(self.handle, self.rdram_base, i)
+        for opp in self._get_opp_slots():
+            drain_smackdown_meter(self.handle, self.rdram_base, opp)
 
     def _max_money(self):
         if not self._check_attached():
@@ -323,12 +349,19 @@ class TrainerApp:
         lines.append(f"Characters in match: {info['num_chars']}")
         lines.append(f"Game paused: {info['paused']}")
         lines.append("")
+        p1_idx, opp_idxs = find_player_slots(self.handle, self.rdram_base)
         for i, ch in enumerate(info.get("chars", [])):
             if ch is None:
                 lines.append(f"  Slot {i}: (empty)")
                 continue
-            tag = "P1 (You)" if i == 0 else f"P{i+1}/CPU"
-            lines.append(f"  Slot {i} [{tag}]  Roster #{ch.get('roster_id', '?')}")
+            ms = ch.get("match_slot", "?")
+            if i == p1_idx:
+                tag = "P1 (You)"
+            elif i in opp_idxs:
+                tag = "CPU/Opp"
+            else:
+                tag = "Other"
+            lines.append(f"  g_pChar[{i}] slot={ms} [{tag}]  Roster #{ch.get('roster_id', '?')}")
             h = ch.get("health")
             sp = ch.get("spirit")
             st = ch.get("stamina")
@@ -351,24 +384,38 @@ class TrainerApp:
         self.info_text.insert("1.0", "\n".join(lines))
         self.info_text.config(state="disabled")
 
+    def _get_p1_slot(self) -> int:
+        if not self.attached or not self.handle or self.rdram_base is None:
+            return 0
+        p1, _ = find_player_slots(self.handle, self.rdram_base)
+        return p1 if p1 is not None else 0
+
+    def _get_opp_slots(self) -> list[int]:
+        if not self.attached or not self.handle or self.rdram_base is None:
+            return [1]
+        _, opps = find_player_slots(self.handle, self.rdram_base)
+        return opps if opps else [1]
+
     def _start_freeze_thread(self):
         def freeze_loop():
             while self.freeze_active:
                 if self.attached and self.handle and self.rdram_base is not None:
                     try:
+                        p1, opps = find_player_slots(self.handle, self.rdram_base)
+                        if p1 is None:
+                            p1 = 0
                         if self.freeze_p1_health:
-                            freeze_health(self.handle, self.rdram_base, 0)
+                            freeze_health(self.handle, self.rdram_base, p1)
                         if self.freeze_p1_spirit:
-                            fill_smackdown_meter(self.handle, self.rdram_base, 0)
+                            fill_smackdown_meter(self.handle, self.rdram_base, p1)
                         if self.freeze_p1_stamina:
-                            restore_stamina(self.handle, self.rdram_base, 0)
+                            restore_stamina(self.handle, self.rdram_base, p1)
                         if self.freeze_p1_finisher:
-                            infinite_finisher(self.handle, self.rdram_base, 0)
+                            infinite_finisher(self.handle, self.rdram_base, p1)
                         if self.freeze_easy_reversal:
-                            easy_reversal(self.handle, self.rdram_base, 0)
-                            n = get_num_chars(self.handle, self.rdram_base)
-                            for i in range(1, min(n, 8)):
-                                weaken_opponent_reversal(self.handle, self.rdram_base, i)
+                            easy_reversal(self.handle, self.rdram_base, p1)
+                            for opp in opps:
+                                weaken_opponent_reversal(self.handle, self.rdram_base, opp)
                     except Exception:
                         pass
                 time.sleep(0.05)
