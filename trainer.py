@@ -1,0 +1,343 @@
+"""
+HCTP Recompiled Trainer
+WWE SmackDown! Here Comes the Pain - PC Trainer
+
+External memory trainer for HCTP Recompiled (PS2Recomp Windows build).
+Reads/writes game process memory at known PS2 RDRAM offsets.
+"""
+import sys
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+from memory import find_process, open_process, close_process, find_rdram_base
+from cheats import (
+    freeze_health, max_spirit, drain_spirit,
+    max_damage_opponent, restore_stamina, set_money,
+    read_match_info, get_num_chars,
+)
+
+GAME_PROCESS = "WWE SmackDown"
+VERSION = "1.0.0"
+
+
+class TrainerApp:
+    def __init__(self):
+        self.root = tk.Tk()
+        self.root.title(f"HCTP Recompiled Trainer v{VERSION}")
+        self.root.geometry("680x720")
+        self.root.resizable(False, False)
+        self.root.configure(bg="#1a1a2e")
+
+        self.handle = None
+        self.rdram_base = None
+        self.attached = False
+        self.freeze_p1_health = False
+        self.freeze_p1_spirit = False
+        self.freeze_p1_stamina = False
+        self.freeze_active = False
+
+        self._build_ui()
+        self._start_freeze_thread()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _build_ui(self):
+        style = ttk.Style()
+        style.theme_use("clam")
+        style.configure("Title.TLabel", font=("Segoe UI", 16, "bold"),
+                        foreground="#e94560", background="#1a1a2e")
+        style.configure("Sub.TLabel", font=("Segoe UI", 10),
+                        foreground="#a0a0b0", background="#1a1a2e")
+        style.configure("Status.TLabel", font=("Segoe UI", 10, "bold"),
+                        foreground="#ff6b6b", background="#1a1a2e")
+        style.configure("StatusOK.TLabel", font=("Segoe UI", 10, "bold"),
+                        foreground="#51cf66", background="#1a1a2e")
+        style.configure("Section.TLabelframe", background="#16213e",
+                        foreground="#e94560")
+        style.configure("Section.TLabelframe.Label", font=("Segoe UI", 11, "bold"),
+                        foreground="#e94560", background="#16213e")
+        style.configure("Cheat.TButton", font=("Segoe UI", 10),
+                        padding=(12, 6))
+        style.configure("Attach.TButton", font=("Segoe UI", 11, "bold"),
+                        padding=(16, 8))
+        style.configure("Info.TLabel", font=("Consolas", 9),
+                        foreground="#c0c0d0", background="#0f3460")
+        style.configure("Hot.TLabel", font=("Segoe UI", 9),
+                        foreground="#ffa500", background="#1a1a2e")
+
+        # Header
+        header = tk.Frame(self.root, bg="#1a1a2e")
+        header.pack(fill="x", padx=20, pady=(15, 5))
+        ttk.Label(header, text="HCTP RECOMPILED TRAINER", style="Title.TLabel").pack()
+        ttk.Label(header, text="WWE SmackDown! Here Comes the Pain - PC", style="Sub.TLabel").pack()
+
+        # Status bar
+        status_frame = tk.Frame(self.root, bg="#1a1a2e")
+        status_frame.pack(fill="x", padx=20, pady=5)
+        self.status_label = ttk.Label(status_frame, text="Not attached", style="Status.TLabel")
+        self.status_label.pack(side="left")
+        self.attach_btn = ttk.Button(status_frame, text="Attach to Game", style="Attach.TButton",
+                                     command=self._attach)
+        self.attach_btn.pack(side="right")
+
+        # Hotkey info
+        hk_frame = tk.Frame(self.root, bg="#1a1a2e")
+        hk_frame.pack(fill="x", padx=20, pady=(0, 5))
+        ttk.Label(hk_frame, text="Hotkeys:  F1=Health  F2=Spirit  F3=Stamina  F4=KO Opp  F5=Money  F6=Heal Opp",
+                  style="Hot.TLabel").pack(anchor="w")
+
+        # Player 1 cheats
+        p1_frame = ttk.LabelFrame(self.root, text=" Player 1 (You) ", style="Section.TLabelframe")
+        p1_frame.pack(fill="x", padx=20, pady=5)
+        p1_inner = tk.Frame(p1_frame, bg="#16213e")
+        p1_inner.pack(fill="x", padx=10, pady=8)
+
+        btn_row1 = tk.Frame(p1_inner, bg="#16213e")
+        btn_row1.pack(fill="x", pady=2)
+
+        self.p1_health_var = tk.BooleanVar(value=False)
+        self.p1_health_cb = ttk.Checkbutton(btn_row1, text="Infinite Health [F1]",
+                                             variable=self.p1_health_var, command=self._toggle_p1_health)
+        self.p1_health_cb.pack(side="left", padx=5)
+
+        self.p1_spirit_var = tk.BooleanVar(value=False)
+        self.p1_spirit_cb = ttk.Checkbutton(btn_row1, text="Max Spirit [F2]",
+                                             variable=self.p1_spirit_var, command=self._toggle_p1_spirit)
+        self.p1_spirit_cb.pack(side="left", padx=5)
+
+        self.p1_stamina_var = tk.BooleanVar(value=False)
+        self.p1_stamina_cb = ttk.Checkbutton(btn_row1, text="Infinite Stamina [F3]",
+                                              variable=self.p1_stamina_var, command=self._toggle_p1_stamina)
+        self.p1_stamina_cb.pack(side="left", padx=5)
+
+        btn_row2 = tk.Frame(p1_inner, bg="#16213e")
+        btn_row2.pack(fill="x", pady=4)
+        ttk.Button(btn_row2, text="Heal Now", style="Cheat.TButton",
+                   command=lambda: self._one_shot(freeze_health, 0)).pack(side="left", padx=5)
+        ttk.Button(btn_row2, text="Fill Spirit", style="Cheat.TButton",
+                   command=lambda: self._one_shot(max_spirit, 0)).pack(side="left", padx=5)
+        ttk.Button(btn_row2, text="Fill Stamina", style="Cheat.TButton",
+                   command=lambda: self._one_shot(restore_stamina, 0)).pack(side="left", padx=5)
+
+        # Opponent cheats
+        opp_frame = ttk.LabelFrame(self.root, text=" Opponent ", style="Section.TLabelframe")
+        opp_frame.pack(fill="x", padx=20, pady=5)
+        opp_inner = tk.Frame(opp_frame, bg="#16213e")
+        opp_inner.pack(fill="x", padx=10, pady=8)
+
+        opp_row = tk.Frame(opp_inner, bg="#16213e")
+        opp_row.pack(fill="x", pady=2)
+        ttk.Button(opp_row, text="One-Hit KO Setup [F4]", style="Cheat.TButton",
+                   command=lambda: self._one_shot(max_damage_opponent, 1)).pack(side="left", padx=5)
+        ttk.Button(opp_row, text="Drain Spirit", style="Cheat.TButton",
+                   command=lambda: self._one_shot(drain_spirit, 1)).pack(side="left", padx=5)
+        ttk.Button(opp_row, text="Heal Opponent [F6]", style="Cheat.TButton",
+                   command=lambda: self._one_shot(freeze_health, 1)).pack(side="left", padx=5)
+
+        # Multi-opponent row
+        opp_row2 = tk.Frame(opp_inner, bg="#16213e")
+        opp_row2.pack(fill="x", pady=2)
+        ttk.Button(opp_row2, text="KO All Opponents", style="Cheat.TButton",
+                   command=self._ko_all_opponents).pack(side="left", padx=5)
+        ttk.Button(opp_row2, text="Drain All Spirit", style="Cheat.TButton",
+                   command=self._drain_all_opponents).pack(side="left", padx=5)
+
+        # Season mode
+        season_frame = ttk.LabelFrame(self.root, text=" Season Mode ", style="Section.TLabelframe")
+        season_frame.pack(fill="x", padx=20, pady=5)
+        season_inner = tk.Frame(season_frame, bg="#16213e")
+        season_inner.pack(fill="x", padx=10, pady=8)
+
+        money_row = tk.Frame(season_inner, bg="#16213e")
+        money_row.pack(fill="x", pady=2)
+        ttk.Button(money_row, text="Max Money ($999,999) [F5]", style="Cheat.TButton",
+                   command=self._max_money).pack(side="left", padx=5)
+
+        # Match info display
+        info_frame = ttk.LabelFrame(self.root, text=" Match Info ", style="Section.TLabelframe")
+        info_frame.pack(fill="x", padx=20, pady=5)
+        self.info_text = tk.Text(info_frame, height=10, bg="#0f3460", fg="#c0c0d0",
+                                 font=("Consolas", 9), state="disabled", relief="flat",
+                                 padx=8, pady=8)
+        self.info_text.pack(fill="both", padx=5, pady=5)
+
+        # Refresh info button
+        ttk.Button(info_frame, text="Refresh Match Info", style="Cheat.TButton",
+                   command=self._refresh_info).pack(pady=(0, 5))
+
+        # Bind hotkeys
+        self.root.bind("<F1>", lambda e: self._toggle_var(self.p1_health_var, self._toggle_p1_health))
+        self.root.bind("<F2>", lambda e: self._toggle_var(self.p1_spirit_var, self._toggle_p1_spirit))
+        self.root.bind("<F3>", lambda e: self._toggle_var(self.p1_stamina_var, self._toggle_p1_stamina))
+        self.root.bind("<F4>", lambda e: self._one_shot(max_damage_opponent, 1))
+        self.root.bind("<F5>", lambda e: self._max_money())
+        self.root.bind("<F6>", lambda e: self._one_shot(freeze_health, 1))
+
+    def _toggle_var(self, var, callback):
+        var.set(not var.get())
+        callback()
+
+    def _attach(self):
+        if self.attached:
+            self._detach()
+            return
+
+        pid = find_process(GAME_PROCESS)
+        if pid is None:
+            messagebox.showwarning("Not Found",
+                                   "Game process not found.\n\n"
+                                   "Make sure 'WWE SmackDown! Here Comes the Pain.exe' is running.")
+            return
+
+        handle = open_process(pid)
+        if handle is None:
+            messagebox.showerror("Error",
+                                 "Could not open game process.\n"
+                                 "Try running the trainer as Administrator.")
+            return
+
+        self.status_label.config(text="Searching for RDRAM...", style="Status.TLabel")
+        self.root.update()
+
+        rdram = find_rdram_base(handle)
+        if rdram is None:
+            close_process(handle)
+            messagebox.showerror("Error",
+                                 "Could not find game RDRAM in memory.\n"
+                                 "Make sure a match is loaded or the game is past the main menu.")
+            return
+
+        self.handle = handle
+        self.rdram_base = rdram
+        self.attached = True
+        self.status_label.config(text=f"Attached (PID {pid}, RDRAM 0x{rdram:X})", style="StatusOK.TLabel")
+        self.attach_btn.config(text="Detach")
+        self._refresh_info()
+
+    def _detach(self):
+        self.freeze_p1_health = False
+        self.freeze_p1_spirit = False
+        self.freeze_p1_stamina = False
+        self.p1_health_var.set(False)
+        self.p1_spirit_var.set(False)
+        self.p1_stamina_var.set(False)
+        if self.handle:
+            close_process(self.handle)
+        self.handle = None
+        self.rdram_base = None
+        self.attached = False
+        self.status_label.config(text="Not attached", style="Status.TLabel")
+        self.attach_btn.config(text="Attach to Game")
+
+    def _check_attached(self) -> bool:
+        if not self.attached or not self.handle or self.rdram_base is None:
+            messagebox.showinfo("Not Attached", "Attach to the game first.")
+            return False
+        return True
+
+    def _one_shot(self, func, slot):
+        if not self._check_attached():
+            return
+        ok = func(self.handle, self.rdram_base, slot)
+        if not ok:
+            self.status_label.config(text="Cheat failed - character may not be in a match", style="Status.TLabel")
+
+    def _toggle_p1_health(self):
+        self.freeze_p1_health = self.p1_health_var.get()
+
+    def _toggle_p1_spirit(self):
+        self.freeze_p1_spirit = self.p1_spirit_var.get()
+
+    def _toggle_p1_stamina(self):
+        self.freeze_p1_stamina = self.p1_stamina_var.get()
+
+    def _ko_all_opponents(self):
+        if not self._check_attached():
+            return
+        n = get_num_chars(self.handle, self.rdram_base)
+        for i in range(1, min(n, 8)):
+            max_damage_opponent(self.handle, self.rdram_base, i)
+
+    def _drain_all_opponents(self):
+        if not self._check_attached():
+            return
+        n = get_num_chars(self.handle, self.rdram_base)
+        for i in range(1, min(n, 8)):
+            drain_spirit(self.handle, self.rdram_base, i)
+
+    def _max_money(self):
+        if not self._check_attached():
+            return
+        ok = set_money(self.handle, self.rdram_base, 999999)
+        if not ok:
+            self.status_label.config(text="Money cheat failed - may need to be in Season Mode", style="Status.TLabel")
+
+    def _refresh_info(self):
+        if not self._check_attached():
+            return
+        info = read_match_info(self.handle, self.rdram_base)
+        lines = []
+        lines.append(f"Characters in match: {info['num_chars']}")
+        lines.append(f"Game paused: {info['paused']}")
+        lines.append("")
+        for i, ch in enumerate(info.get("chars", [])):
+            if ch is None:
+                lines.append(f"  Slot {i}: (empty)")
+                continue
+            tag = "P1 (You)" if i == 0 else f"P{i+1}/CPU"
+            lines.append(f"  Slot {i} [{tag}]  Roster #{ch.get('roster_id', '?')}")
+            h = ch.get("health")
+            sp = ch.get("spirit")
+            st = ch.get("stamina")
+            sp_st = ch.get("spirit_state", 0)
+            sp_names = {0: "Normal", 1: "SPECIAL!", 2: "Danger"}
+            lines.append(f"    Health: {h:.1f}" if h is not None else "    Health: ?")
+            lines.append(f"    Spirit: {sp:.1f} ({sp_names.get(sp_st, '?')})" if sp is not None else "    Spirit: ?")
+            lines.append(f"    Stamina: {st:.1f}" if st is not None else "    Stamina: ?")
+            dmg_parts = []
+            for name in ["head", "body", "larm", "rarm", "lleg", "rleg"]:
+                v = ch.get(name)
+                if v is not None:
+                    dmg_parts.append(f"{name}={v:.0f}")
+            if dmg_parts:
+                lines.append(f"    Body DMG: {', '.join(dmg_parts)}")
+            lines.append("")
+
+        self.info_text.config(state="normal")
+        self.info_text.delete("1.0", "end")
+        self.info_text.insert("1.0", "\n".join(lines))
+        self.info_text.config(state="disabled")
+
+    def _start_freeze_thread(self):
+        def freeze_loop():
+            while self.freeze_active:
+                if self.attached and self.handle and self.rdram_base is not None:
+                    try:
+                        if self.freeze_p1_health:
+                            freeze_health(self.handle, self.rdram_base, 0)
+                        if self.freeze_p1_spirit:
+                            max_spirit(self.handle, self.rdram_base, 0)
+                        if self.freeze_p1_stamina:
+                            restore_stamina(self.handle, self.rdram_base, 0)
+                    except Exception:
+                        pass
+                time.sleep(0.05)  # 20 times per second
+
+        self.freeze_active = True
+        t = threading.Thread(target=freeze_loop, daemon=True)
+        t.start()
+
+    def _on_close(self):
+        self.freeze_active = False
+        if self.handle:
+            close_process(self.handle)
+        self.root.destroy()
+
+    def run(self):
+        self.root.mainloop()
+
+
+if __name__ == "__main__":
+    app = TrainerApp()
+    app.run()
