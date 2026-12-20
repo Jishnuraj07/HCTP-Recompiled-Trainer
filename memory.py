@@ -156,16 +156,24 @@ def find_rdram_base(handle) -> int | None:
         if result == 0:
             break
 
-        if (mbi.State & MEM_COMMIT) and mbi.RegionSize >= 32 * 1024 * 1024:
-            alloc_base = mbi.AllocationBase
+        base_addr = mbi.BaseAddress or 0
+        region_size = mbi.RegionSize or 0
+
+        if (mbi.State & MEM_COMMIT) and region_size >= 32 * 1024 * 1024:
+            alloc_base = mbi.AllocationBase or 0
             if alloc_base and alloc_base not in [c[0] for c in candidates]:
                 total = _measure_allocation(handle, alloc_base)
                 if total >= RDRAM_BACKING:
                     candidates.append((alloc_base, total))
 
-        address = mbi.BaseAddress + mbi.RegionSize
-        if address <= mbi.BaseAddress:
-            break
+        if region_size == 0:
+            address += 0x10000
+        else:
+            new_address = base_addr + region_size
+            if new_address <= address:
+                address += 0x10000
+            else:
+                address = new_address
 
     for base, total in candidates:
         if _verify_rdram(handle, base):
@@ -185,12 +193,13 @@ def _measure_allocation(handle, alloc_base: int) -> int:
         result = kernel32.VirtualQueryEx(handle, ctypes.c_void_p(addr), byref(mbi), sizeof(mbi))
         if result == 0:
             break
-        if mbi.AllocationBase != alloc_base:
+        if (mbi.AllocationBase or 0) != alloc_base:
             break
-        total += mbi.RegionSize
-        addr += mbi.RegionSize
-        if addr <= mbi.BaseAddress:
+        region_size = mbi.RegionSize or 0
+        if region_size == 0:
             break
+        total += region_size
+        addr += region_size
     return total
 
 

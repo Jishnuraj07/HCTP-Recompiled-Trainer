@@ -20,13 +20,21 @@ ADDR_FRAME_SKIP = 0x52A328     # Frame skip flag
 ADDR_REPLAY = 0x527BF0         # GameVariables::replay
 ADDR_RULE_TABLE = 0x45AF60     # Rule table base
 
+# Match rule address (GetRule() base)
+ADDR_RULE_BASE = 0x4920C0      # GetRule() 0x1f53f0
+ADDR_RULE_COUNTOUT = 0x4920D2  # GetRule()+0x12: count-out enable byte
+
 # CChar struct offsets (HCTP-specific, from source analysis)
 OFF_CHAR_ID = 0x30             # cast/roster code (u16)
 OFF_CHAR_TARGET = 0x3C         # target CChar pointer
 OFF_CHAR_MOTION = 0xA4         # current motion id
 OFF_CHAR_POS_PTR = 0xF0        # position vector pointer
+OFF_CHAR_FLAG166 = 0x172       # flag byte (reversal vulnerability)
+OFF_CHAR_FLAG167 = 0x173       # target flag byte
+OFF_CHAR_FIGHT_BITS = 0x18A    # CMot::Fight bit 3
 OFF_CHAR_PAD_ON = 0x1DA        # newly pressed buttons (u16)
-OFF_CHAR_FINISHER = 0x240      # finisher id
+OFF_CHAR_FINISHER = 0x240      # finisher id (Chk_SmackDown)
+OFF_CHAR_USED = 0x244          # once-per-finisher counter
 OFF_CHAR_SLOT = 0x390          # match slot index
 
 # Body damage offsets within CChar (HCTP body-part damage system)
@@ -132,6 +140,64 @@ def set_money(handle, rdram_base: int, amount: int = 999999) -> bool:
     if not ok:
         ok = write_u32(handle, rdram_base + ADDR_P1_MONEY_ALT, amount)
     return ok
+
+
+def fill_smackdown_meter(handle, rdram_base: int, slot: int) -> bool:
+    """Fill the SmackDown/Special meter and enable finisher for the given slot."""
+    ptr = get_char_ptr(handle, rdram_base, slot)
+    if ptr is None:
+        return False
+    ok = write_float(handle, rdram_base + ptr + OFF_SPIRIT, 300.0)
+    ok = ok and write_u32(handle, rdram_base + ptr + OFF_SPIRIT_STATE, 1)
+    ok = ok and write_u32(handle, rdram_base + ptr + OFF_CHAR_USED, 0)
+    return ok
+
+
+def drain_smackdown_meter(handle, rdram_base: int, slot: int) -> bool:
+    """Drain the SmackDown/Special meter to danger zone for the given slot."""
+    ptr = get_char_ptr(handle, rdram_base, slot)
+    if ptr is None:
+        return False
+    ok = write_float(handle, rdram_base + ptr + OFF_SPIRIT, 0.0)
+    ok = ok and write_u32(handle, rdram_base + ptr + OFF_SPIRIT_STATE, 2)
+    return ok
+
+
+def easy_reversal(handle, rdram_base: int, slot: int) -> bool:
+    """Make reversals easier for the given slot by setting fight/vulnerability flags."""
+    ptr = get_char_ptr(handle, rdram_base, slot)
+    if ptr is None:
+        return False
+    ok = write_u8(handle, rdram_base + ptr + OFF_CHAR_FLAG166, 0)
+    ok = ok and write_u8(handle, rdram_base + ptr + OFF_CHAR_FIGHT_BITS,
+                         read_u8(handle, rdram_base + ptr + OFF_CHAR_FIGHT_BITS) or 0)
+    return ok
+
+
+def weaken_opponent_reversal(handle, rdram_base: int, slot: int) -> bool:
+    """Make opponent unable to reverse by setting their vulnerability flags high."""
+    ptr = get_char_ptr(handle, rdram_base, slot)
+    if ptr is None:
+        return False
+    ok = write_u8(handle, rdram_base + ptr + OFF_CHAR_FLAG166, 1)
+    ok = ok and write_u8(handle, rdram_base + ptr + OFF_CHAR_FLAG167, 1)
+    return ok
+
+
+def infinite_finisher(handle, rdram_base: int, slot: int) -> bool:
+    """Keep finisher available (reset used counter, keep spirit in Special state)."""
+    ptr = get_char_ptr(handle, rdram_base, slot)
+    if ptr is None:
+        return False
+    ok = write_u32(handle, rdram_base + ptr + OFF_CHAR_USED, 0)
+    ok = ok and write_float(handle, rdram_base + ptr + OFF_SPIRIT, 300.0)
+    ok = ok and write_u32(handle, rdram_base + ptr + OFF_SPIRIT_STATE, 1)
+    return ok
+
+
+def no_count_out(handle, rdram_base: int) -> bool:
+    """Disable count-out in the current match."""
+    return write_u8(handle, rdram_base + ADDR_RULE_COUNTOUT, 0)
 
 
 def read_match_info(handle, rdram_base: int) -> dict:

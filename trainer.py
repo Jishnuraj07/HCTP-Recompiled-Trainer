@@ -16,17 +16,20 @@ from cheats import (
     freeze_health, max_spirit, drain_spirit,
     max_damage_opponent, restore_stamina, set_money,
     read_match_info, get_num_chars,
+    fill_smackdown_meter, drain_smackdown_meter,
+    easy_reversal, weaken_opponent_reversal,
+    infinite_finisher, no_count_out,
 )
 
 GAME_PROCESS = "WWE SmackDown"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 class TrainerApp:
     def __init__(self):
         self.root = tk.Tk()
         self.root.title(f"HCTP Recompiled Trainer v{VERSION}")
-        self.root.geometry("680x720")
+        self.root.geometry("700x850")
         self.root.resizable(False, False)
         self.root.configure(bg="#1a1a2e")
 
@@ -36,6 +39,8 @@ class TrainerApp:
         self.freeze_p1_health = False
         self.freeze_p1_spirit = False
         self.freeze_p1_stamina = False
+        self.freeze_p1_finisher = False
+        self.freeze_easy_reversal = False
         self.freeze_active = False
 
         self._build_ui()
@@ -84,7 +89,7 @@ class TrainerApp:
         # Hotkey info
         hk_frame = tk.Frame(self.root, bg="#1a1a2e")
         hk_frame.pack(fill="x", padx=20, pady=(0, 5))
-        ttk.Label(hk_frame, text="Hotkeys:  F1=Health  F2=Spirit  F3=Stamina  F4=KO Opp  F5=Money  F6=Heal Opp",
+        ttk.Label(hk_frame, text="F1=Health  F2=Spirit  F3=Stamina  F4=KO Opp  F5=$$$  F6=Finisher  F7=Reversal  F8=No Count-Out",
                   style="Hot.TLabel").pack(anchor="w")
 
         # Player 1 cheats
@@ -111,12 +116,25 @@ class TrainerApp:
                                               variable=self.p1_stamina_var, command=self._toggle_p1_stamina)
         self.p1_stamina_cb.pack(side="left", padx=5)
 
+        btn_row1b = tk.Frame(p1_inner, bg="#16213e")
+        btn_row1b.pack(fill="x", pady=2)
+
+        self.p1_finisher_var = tk.BooleanVar(value=False)
+        self.p1_finisher_cb = ttk.Checkbutton(btn_row1b, text="Infinite Finisher [F6]",
+                                               variable=self.p1_finisher_var, command=self._toggle_p1_finisher)
+        self.p1_finisher_cb.pack(side="left", padx=5)
+
+        self.p1_reversal_var = tk.BooleanVar(value=False)
+        self.p1_reversal_cb = ttk.Checkbutton(btn_row1b, text="Easy Reversal [F7]",
+                                               variable=self.p1_reversal_var, command=self._toggle_easy_reversal)
+        self.p1_reversal_cb.pack(side="left", padx=5)
+
         btn_row2 = tk.Frame(p1_inner, bg="#16213e")
         btn_row2.pack(fill="x", pady=4)
         ttk.Button(btn_row2, text="Heal Now", style="Cheat.TButton",
                    command=lambda: self._one_shot(freeze_health, 0)).pack(side="left", padx=5)
-        ttk.Button(btn_row2, text="Fill Spirit", style="Cheat.TButton",
-                   command=lambda: self._one_shot(max_spirit, 0)).pack(side="left", padx=5)
+        ttk.Button(btn_row2, text="Fill SmackDown!", style="Cheat.TButton",
+                   command=lambda: self._one_shot(fill_smackdown_meter, 0)).pack(side="left", padx=5)
         ttk.Button(btn_row2, text="Fill Stamina", style="Cheat.TButton",
                    command=lambda: self._one_shot(restore_stamina, 0)).pack(side="left", padx=5)
 
@@ -128,31 +146,34 @@ class TrainerApp:
 
         opp_row = tk.Frame(opp_inner, bg="#16213e")
         opp_row.pack(fill="x", pady=2)
-        ttk.Button(opp_row, text="One-Hit KO Setup [F4]", style="Cheat.TButton",
+        ttk.Button(opp_row, text="One-Hit KO [F4]", style="Cheat.TButton",
                    command=lambda: self._one_shot(max_damage_opponent, 1)).pack(side="left", padx=5)
-        ttk.Button(opp_row, text="Drain Spirit", style="Cheat.TButton",
-                   command=lambda: self._one_shot(drain_spirit, 1)).pack(side="left", padx=5)
-        ttk.Button(opp_row, text="Heal Opponent [F6]", style="Cheat.TButton",
-                   command=lambda: self._one_shot(freeze_health, 1)).pack(side="left", padx=5)
+        ttk.Button(opp_row, text="Drain SmackDown!", style="Cheat.TButton",
+                   command=lambda: self._one_shot(drain_smackdown_meter, 1)).pack(side="left", padx=5)
+        ttk.Button(opp_row, text="Weaken Reversals", style="Cheat.TButton",
+                   command=lambda: self._one_shot(weaken_opponent_reversal, 1)).pack(side="left", padx=5)
 
-        # Multi-opponent row
         opp_row2 = tk.Frame(opp_inner, bg="#16213e")
         opp_row2.pack(fill="x", pady=2)
         ttk.Button(opp_row2, text="KO All Opponents", style="Cheat.TButton",
                    command=self._ko_all_opponents).pack(side="left", padx=5)
-        ttk.Button(opp_row2, text="Drain All Spirit", style="Cheat.TButton",
+        ttk.Button(opp_row2, text="Drain All SmackDown!", style="Cheat.TButton",
                    command=self._drain_all_opponents).pack(side="left", padx=5)
+        ttk.Button(opp_row2, text="Heal Opponent", style="Cheat.TButton",
+                   command=lambda: self._one_shot(freeze_health, 1)).pack(side="left", padx=5)
 
-        # Season mode
-        season_frame = ttk.LabelFrame(self.root, text=" Season Mode ", style="Section.TLabelframe")
-        season_frame.pack(fill="x", padx=20, pady=5)
-        season_inner = tk.Frame(season_frame, bg="#16213e")
-        season_inner.pack(fill="x", padx=10, pady=8)
+        # Match Rules & Season
+        rules_frame = ttk.LabelFrame(self.root, text=" Match Rules & Season ", style="Section.TLabelframe")
+        rules_frame.pack(fill="x", padx=20, pady=5)
+        rules_inner = tk.Frame(rules_frame, bg="#16213e")
+        rules_inner.pack(fill="x", padx=10, pady=8)
 
-        money_row = tk.Frame(season_inner, bg="#16213e")
-        money_row.pack(fill="x", pady=2)
-        ttk.Button(money_row, text="Max Money ($999,999) [F5]", style="Cheat.TButton",
+        rules_row = tk.Frame(rules_inner, bg="#16213e")
+        rules_row.pack(fill="x", pady=2)
+        ttk.Button(rules_row, text="Max Money ($999,999) [F5]", style="Cheat.TButton",
                    command=self._max_money).pack(side="left", padx=5)
+        ttk.Button(rules_row, text="No Count-Out [F8]", style="Cheat.TButton",
+                   command=self._no_count_out).pack(side="left", padx=5)
 
         # Match info display
         info_frame = ttk.LabelFrame(self.root, text=" Match Info ", style="Section.TLabelframe")
@@ -172,7 +193,9 @@ class TrainerApp:
         self.root.bind("<F3>", lambda e: self._toggle_var(self.p1_stamina_var, self._toggle_p1_stamina))
         self.root.bind("<F4>", lambda e: self._one_shot(max_damage_opponent, 1))
         self.root.bind("<F5>", lambda e: self._max_money())
-        self.root.bind("<F6>", lambda e: self._one_shot(freeze_health, 1))
+        self.root.bind("<F6>", lambda e: self._toggle_var(self.p1_finisher_var, self._toggle_p1_finisher))
+        self.root.bind("<F7>", lambda e: self._toggle_var(self.p1_reversal_var, self._toggle_easy_reversal))
+        self.root.bind("<F8>", lambda e: self._no_count_out())
 
     def _toggle_var(self, var, callback):
         var.set(not var.get())
@@ -219,9 +242,13 @@ class TrainerApp:
         self.freeze_p1_health = False
         self.freeze_p1_spirit = False
         self.freeze_p1_stamina = False
+        self.freeze_p1_finisher = False
+        self.freeze_easy_reversal = False
         self.p1_health_var.set(False)
         self.p1_spirit_var.set(False)
         self.p1_stamina_var.set(False)
+        self.p1_finisher_var.set(False)
+        self.p1_reversal_var.set(False)
         if self.handle:
             close_process(self.handle)
         self.handle = None
@@ -252,6 +279,21 @@ class TrainerApp:
     def _toggle_p1_stamina(self):
         self.freeze_p1_stamina = self.p1_stamina_var.get()
 
+    def _toggle_p1_finisher(self):
+        self.freeze_p1_finisher = self.p1_finisher_var.get()
+
+    def _toggle_easy_reversal(self):
+        self.freeze_easy_reversal = self.p1_reversal_var.get()
+
+    def _no_count_out(self):
+        if not self._check_attached():
+            return
+        ok = no_count_out(self.handle, self.rdram_base)
+        if ok:
+            self.status_label.config(text="Count-out disabled!", style="StatusOK.TLabel")
+        else:
+            self.status_label.config(text="No count-out failed", style="Status.TLabel")
+
     def _ko_all_opponents(self):
         if not self._check_attached():
             return
@@ -264,7 +306,7 @@ class TrainerApp:
             return
         n = get_num_chars(self.handle, self.rdram_base)
         for i in range(1, min(n, 8)):
-            drain_spirit(self.handle, self.rdram_base, i)
+            drain_smackdown_meter(self.handle, self.rdram_base, i)
 
     def _max_money(self):
         if not self._check_attached():
@@ -317,12 +359,19 @@ class TrainerApp:
                         if self.freeze_p1_health:
                             freeze_health(self.handle, self.rdram_base, 0)
                         if self.freeze_p1_spirit:
-                            max_spirit(self.handle, self.rdram_base, 0)
+                            fill_smackdown_meter(self.handle, self.rdram_base, 0)
                         if self.freeze_p1_stamina:
                             restore_stamina(self.handle, self.rdram_base, 0)
+                        if self.freeze_p1_finisher:
+                            infinite_finisher(self.handle, self.rdram_base, 0)
+                        if self.freeze_easy_reversal:
+                            easy_reversal(self.handle, self.rdram_base, 0)
+                            n = get_num_chars(self.handle, self.rdram_base)
+                            for i in range(1, min(n, 8)):
+                                weaken_opponent_reversal(self.handle, self.rdram_base, i)
                     except Exception:
                         pass
-                time.sleep(0.05)  # 20 times per second
+                time.sleep(0.05)
 
         self.freeze_active = True
         t = threading.Thread(target=freeze_loop, daemon=True)
@@ -335,6 +384,8 @@ class TrainerApp:
         self.root.destroy()
 
     def run(self):
+        if "--auto-attach" in sys.argv:
+            self.root.after(500, self._attach)
         self.root.mainloop()
 
 
