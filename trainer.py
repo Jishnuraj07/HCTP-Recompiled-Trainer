@@ -13,16 +13,14 @@ from tkinter import ttk, messagebox
 
 from memory import find_process, open_process, close_process, find_rdram_base
 from cheats import (
-    freeze_health, max_spirit, drain_spirit,
-    max_damage_opponent, restore_stamina, set_money,
-    read_match_info, get_num_chars, find_player_slots,
+    heal, one_hit_ko, set_money,
+    read_match_info, find_player_slots, HP_PARTS,
     fill_smackdown_meter, drain_smackdown_meter,
-    infinite_finisher, no_count_out,
-    teleport_to_ring, is_outside_ring,
+    no_count_out, teleport_to_ring, is_outside_ring,
 )
 
 GAME_PROCESS = "WWE SmackDown"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 
 class TrainerApp:
@@ -38,8 +36,6 @@ class TrainerApp:
         self.attached = False
         self.freeze_p1_health = False
         self.freeze_p1_spirit = False
-        self.freeze_p1_stamina = False
-        self.freeze_p1_finisher = False
         self.freeze_keep_in_ring = False
         self.freeze_active = False
 
@@ -89,7 +85,7 @@ class TrainerApp:
         # Hotkey info
         hk_frame = tk.Frame(self.root, bg="#1a1a2e")
         hk_frame.pack(fill="x", padx=20, pady=(0, 5))
-        ttk.Label(hk_frame, text="F1=Health F2=Spirit F3=Stamina F4=KO Opp F5=$$$ F6=Finisher F8=No Count-Out F9=In Ring",
+        ttk.Label(hk_frame, text="F1=Health  F2=SmackDown!  F4=KO Opp  F5=$$$  F8=No Count-Out  F9=In Ring",
                   style="Hot.TLabel").pack(anchor="w")
 
         # Player 1 cheats
@@ -107,31 +103,16 @@ class TrainerApp:
         self.p1_health_cb.pack(side="left", padx=5)
 
         self.p1_spirit_var = tk.BooleanVar(value=False)
-        self.p1_spirit_cb = ttk.Checkbutton(btn_row1, text="Max Spirit [F2]",
+        self.p1_spirit_cb = ttk.Checkbutton(btn_row1, text="Infinite SmackDown! [F2]",
                                              variable=self.p1_spirit_var, command=self._toggle_p1_spirit)
         self.p1_spirit_cb.pack(side="left", padx=5)
-
-        self.p1_stamina_var = tk.BooleanVar(value=False)
-        self.p1_stamina_cb = ttk.Checkbutton(btn_row1, text="Infinite Stamina [F3]",
-                                              variable=self.p1_stamina_var, command=self._toggle_p1_stamina)
-        self.p1_stamina_cb.pack(side="left", padx=5)
-
-        btn_row1b = tk.Frame(p1_inner, bg="#16213e")
-        btn_row1b.pack(fill="x", pady=2)
-
-        self.p1_finisher_var = tk.BooleanVar(value=False)
-        self.p1_finisher_cb = ttk.Checkbutton(btn_row1b, text="Infinite Finisher [F6]",
-                                               variable=self.p1_finisher_var, command=self._toggle_p1_finisher)
-        self.p1_finisher_cb.pack(side="left", padx=5)
 
         btn_row2 = tk.Frame(p1_inner, bg="#16213e")
         btn_row2.pack(fill="x", pady=4)
         ttk.Button(btn_row2, text="Heal Now", style="Cheat.TButton",
-                   command=lambda: self._one_shot(freeze_health, self._get_p1_slot())).pack(side="left", padx=5)
+                   command=lambda: self._one_shot(heal, self._get_p1_slot())).pack(side="left", padx=5)
         ttk.Button(btn_row2, text="Fill SmackDown!", style="Cheat.TButton",
                    command=lambda: self._one_shot(fill_smackdown_meter, self._get_p1_slot())).pack(side="left", padx=5)
-        ttk.Button(btn_row2, text="Fill Stamina", style="Cheat.TButton",
-                   command=lambda: self._one_shot(restore_stamina, self._get_p1_slot())).pack(side="left", padx=5)
 
         # Opponent cheats
         opp_frame = ttk.LabelFrame(self.root, text=" Opponent ", style="Section.TLabelframe")
@@ -191,10 +172,8 @@ class TrainerApp:
         # Bind hotkeys
         self.root.bind("<F1>", lambda e: self._toggle_var(self.p1_health_var, self._toggle_p1_health))
         self.root.bind("<F2>", lambda e: self._toggle_var(self.p1_spirit_var, self._toggle_p1_spirit))
-        self.root.bind("<F3>", lambda e: self._toggle_var(self.p1_stamina_var, self._toggle_p1_stamina))
         self.root.bind("<F4>", lambda e: self._ko_first_opponent())
         self.root.bind("<F5>", lambda e: self._max_money())
-        self.root.bind("<F6>", lambda e: self._toggle_var(self.p1_finisher_var, self._toggle_p1_finisher))
         self.root.bind("<F8>", lambda e: self._no_count_out())
         self.root.bind("<F9>", lambda e: self._toggle_var(self.keep_in_ring_var, self._toggle_keep_in_ring))
 
@@ -242,13 +221,9 @@ class TrainerApp:
     def _detach(self):
         self.freeze_p1_health = False
         self.freeze_p1_spirit = False
-        self.freeze_p1_stamina = False
-        self.freeze_p1_finisher = False
         self.freeze_keep_in_ring = False
         self.p1_health_var.set(False)
         self.p1_spirit_var.set(False)
-        self.p1_stamina_var.set(False)
-        self.p1_finisher_var.set(False)
         self.keep_in_ring_var.set(False)
         if self.handle:
             close_process(self.handle)
@@ -277,12 +252,6 @@ class TrainerApp:
     def _toggle_p1_spirit(self):
         self.freeze_p1_spirit = self.p1_spirit_var.get()
 
-    def _toggle_p1_stamina(self):
-        self.freeze_p1_stamina = self.p1_stamina_var.get()
-
-    def _toggle_p1_finisher(self):
-        self.freeze_p1_finisher = self.p1_finisher_var.get()
-
     def _no_count_out(self):
         if not self._check_attached():
             return
@@ -308,7 +277,7 @@ class TrainerApp:
             return
         opps = self._get_opp_slots()
         if opps:
-            self._one_shot(max_damage_opponent, opps[0])
+            self._one_shot(one_hit_ko, opps[0])
 
     def _drain_first_opponent(self):
         if not self._check_attached():
@@ -322,13 +291,13 @@ class TrainerApp:
             return
         opps = self._get_opp_slots()
         if opps:
-            self._one_shot(freeze_health, opps[0])
+            self._one_shot(heal, opps[0])
 
     def _ko_all_opponents(self):
         if not self._check_attached():
             return
         for opp in self._get_opp_slots():
-            max_damage_opponent(self.handle, self.rdram_base, opp)
+            one_hit_ko(self.handle, self.rdram_base, opp)
 
     def _drain_all_opponents(self):
         if not self._check_attached():
@@ -364,21 +333,15 @@ class TrainerApp:
             else:
                 tag = "Referee"
             lines.append(f"  g_pChar[{i}] slot={ms} [{tag}]  Roster #{ch.get('roster_id', '?')}")
-            h = ch.get("health")
-            sp = ch.get("spirit")
-            st = ch.get("stamina")
-            sp_st = ch.get("spirit_state", 0)
-            sp_names = {0: "Normal", 1: "SPECIAL!", 2: "Danger"}
-            lines.append(f"    Health: {h:.1f}" if h is not None else "    Health: ?")
-            lines.append(f"    Spirit: {sp:.1f} ({sp_names.get(sp_st, '?')})" if sp is not None else "    Spirit: ?")
-            lines.append(f"    Stamina: {st:.1f}" if st is not None else "    Stamina: ?")
-            dmg_parts = []
-            for name in ["head", "body", "larm", "rarm", "lleg", "rleg"]:
-                v = ch.get(name)
-                if v is not None:
-                    dmg_parts.append(f"{name}={v:.0f}")
-            if dmg_parts:
-                lines.append(f"    Body DMG: {', '.join(dmg_parts)}")
+            hp = ch.get("hp")
+            if hp is not None:
+                cur, mx = hp
+                pct = sum(cur) * 100 // max(sum(mx), 1)
+                parts = ", ".join(f"{n}={c}/{m}" for n, c, m in zip(HP_PARTS, cur, mx))
+                lines.append(f"    Health: {pct}%  ({parts})")
+            sd = ch.get("smackdown")
+            if sd is not None:
+                lines.append(f"    SmackDown!: {sd[0]}/{sd[1]} stored, meter {sd[2]}%")
             lines.append("")
 
         self.info_text.config(state="normal")
@@ -407,13 +370,9 @@ class TrainerApp:
                         if p1 is None:
                             p1 = 0
                         if self.freeze_p1_health:
-                            freeze_health(self.handle, self.rdram_base, p1)
+                            heal(self.handle, self.rdram_base, p1)
                         if self.freeze_p1_spirit:
                             fill_smackdown_meter(self.handle, self.rdram_base, p1)
-                        if self.freeze_p1_stamina:
-                            restore_stamina(self.handle, self.rdram_base, p1)
-                        if self.freeze_p1_finisher:
-                            infinite_finisher(self.handle, self.rdram_base, p1)
                         if self.freeze_keep_in_ring:
                             for opp in opps:
                                 if is_outside_ring(self.handle, self.rdram_base, opp):

@@ -10,23 +10,26 @@ Works with the [HCTP Recompiled](https://github.com/BigDaddyJRich/hctp-recomp) W
 ## Features
 
 ### Player 1
-- **Infinite Health** (F1) — continuously heals all body-part damage
-- **Max Spirit / Momentum** (F2) — keeps spirit gauge full (Special state)
-- **Infinite Stamina** (F3) — stamina never drops
-- One-shot Heal / Fill Spirit / Fill Stamina buttons
+- **Infinite Health** (F1) — keeps every body part (head, body, arms, legs) at full HP
+- **Infinite SmackDown!** (F2) — keeps every SmackDown! slot stored, so finishers are always available
+- One-shot Heal / Fill SmackDown! buttons
 
 ### Opponent
-- **One-Hit KO Setup** (F4) — maxes out all damage on opponent
-- **Drain Spirit** — drops opponent's momentum to Danger zone
-- **Heal Opponent** (F6) — for fair play or testing
-- **KO All / Drain All** — affects every CPU character in multi-man matches
+- **One-Hit KO** (F4) — drops every body part to 1 HP
+- **Drain SmackDown!** — empties the opponent's meter and stored finishers
+- **Heal Opponent** — for fair play or testing
+- **KO All / Drain All** — affects every CPU wrestler in multi-man matches (never the referee)
+- **Keep Opp In Ring** (F9) / **Teleport Opp to Ring** — warps opponents back inside the ropes
 
-### Season Mode
+### Match Rules & Season
+- **No Count-Out** (F8)
 - **Max Money** (F5) — sets ShopZone cash to $999,999
 
 ### Match Info
-- Live display of all characters' health, spirit, stamina, and body-part damage
+- Live health per body part and SmackDown! meter for every wrestler
 - Character slot and roster ID readout
+
+HCTP has no stamina system, so there is no stamina cheat.
 
 ## How It Works
 
@@ -61,11 +64,11 @@ No game files are modified — everything is done through Windows `ReadProcessMe
 | Key | Action |
 |-----|--------|
 | F1 | Toggle Infinite Health (P1) |
-| F2 | Toggle Max Spirit (P1) |
-| F3 | Toggle Infinite Stamina (P1) |
-| F4 | One-Hit KO Setup (Opponent) |
+| F2 | Toggle Infinite SmackDown! (P1) |
+| F4 | One-Hit KO (Opponent) |
 | F5 | Max Money (Season Mode) |
-| F6 | Heal Opponent |
+| F8 | No Count-Out |
+| F9 | Toggle Keep Opponent In Ring |
 
 ## Known Addresses
 
@@ -79,7 +82,16 @@ All addresses are PS2 RDRAM offsets for SLUS-20787:
 | `0x529300` | game2D object pointer |
 | `0x45AF60` | Rule table base |
 
-CChar struct offsets for body damage, spirit, and stamina are documented in `cheats.py`.
+Per-wrestler fields, all verified against the recompiled game code:
+
+| Where | Description |
+|-------|-------------|
+| `CChar+0xF0` | pointer to position vector (x, y, z) |
+| `CChar+0x172` | place, written by `GetPlace`: 0 in ring, 1 ringside, 11 far outside (read-only) |
+| `CChar+0x2AC` / `+0x2B0` / `+0x2B4` | SmackDown! stored / max stored / meter 0-99 (`AddSmackdown`) |
+| `CCharHp+0x20` / `+0x28` | current / max HP, 4 × int16 (head, body, arms, legs) |
+
+`CCharHp` is a separate object (vtable `0x47DE70`, owner `CChar*` at `+0x1C`) in the same 4 MB page as its `CChar`.
 
 ## Disclaimer
 

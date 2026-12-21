@@ -41,24 +41,21 @@ OFF_CHAR_SLOT = 0x390          # match slot index
 REFEREE_IDS = (0x13EC, 0x13F6)  # IsHebner 0x1b9a10
 RING_HALF_SIZE = 32.0           # GetPlace: in ring while |x| <= 32 and |z| <= 32
 
-# Body damage offsets within CChar (HCTP body-part damage system)
-# These are float values: 0.0 = no damage, higher = more damaged
-OFF_DMG_HEAD = 0x9F4
-OFF_DMG_BODY = 0x9F8
-OFF_DMG_LARM = 0x9FC
-OFF_DMG_RARM = 0xA00
-OFF_DMG_LLEG = 0xA04
-OFF_DMG_RLEG = 0xA08
+# SmackDown meter, int32 fields on CChar (AddSmackdown 0x1e5470, Chk_SmackDown 0x1e2c80)
+OFF_SD_STOCK = 0x2AC           # stored SmackDowns; a finisher needs > 0
+OFF_SD_MAX = 0x2B0             # max stock
+OFF_SD_PART = 0x2B4            # partial meter 0..99, rolls into stock at 100
 
-# Spirit / momentum meter
-OFF_SPIRIT = 0xA10             # Spirit gauge (float, 0.0 to ~300.0+)
-OFF_SPIRIT_STATE = 0xA18       # Spirit state (0=normal, 1=special, 2=danger)
-
-# Stamina
-OFF_STAMINA = 0xA20            # Stamina (float)
-
-# Health (overall)
-OFF_HEALTH = 0xA0C             # Overall health/damage accumulator (float)
+# Health is a separate CCharHp object (ctor 0x1f3990, size 0x50) found by its vtable.
+# 4 body parts (head, body, arms, legs) as int16: current at +0x20, max at +0x28.
+# Higher = healthier; CCharHp::Level100 = sum(cur) * 100 / sum(max).
+VT_CCHARHP = 0x47DE70
+OFF_HP_VTABLE = 0x18
+OFF_HP_OWNER = 0x1C
+OFF_HP_CUR = 0x20
+OFF_HP_MAX = 0x28
+HP_PARTS = ("head", "body", "arms", "legs")
+CHAR_PAGE_SIZE = 0x400000      # each CChar and its CCharHp share one 4 MB page
 
 # Season mode money address
 ADDR_SEASON_MONEY = 0x5D4E04   # Season mode shopzone cash (u32)
@@ -117,55 +114,69 @@ def is_referee(handle, rdram_base: int, char_ptr: int) -> bool:
 
 # --- Cheat Functions ---
 
-def freeze_health(handle, rdram_base: int, slot: int) -> bool:
-    """Set all body damage to 0 (fully healed) for the given character slot."""
+_hp_cache: dict[int, int] = {}
+
+
+def _hp_valid(handle, rdram_base: int, hp: int, char_ptr: int) -> bool:
+    raw = read_bytes(handle, rdram_base + hp + OFF_HP_VTABLE, 8)
+    if not raw:
+        return False
+    vt, owner = struct.unpack("<II", raw)
+    return vt == VT_CCHARHP and owner & 0x0FFFFFFF == char_ptr
+
+
+def find_char_hp(handle, rdram_base: int, slot: int) -> int | None:
+    """RDRAM offset of this character's CCharHp, scanning its 4 MB page once."""
     ptr = get_char_ptr(handle, rdram_base, slot)
     if ptr is None:
+        return None
+    hp = _hp_cache.get(ptr)
+    if hp is not None and _hp_valid(handle, rdram_base, hp, ptr):
+        return hp
+    page = ptr & ~(CHAR_PAGE_SIZE - 1)
+    buf = read_bytes(handle, rdram_base + page, CHAR_PAGE_SIZE)
+    if not buf:
+        return None
+    needle = struct.pack("<II", VT_CCHARHP, ptr)
+    i = buf.find(needle)
+    while i != -1 and i % 4:
+        i = buf.find(needle, i + 1)
+    if i == -1:
+        return None
+    _hp_cache[ptr] = page + i - OFF_HP_VTABLE
+    return _hp_cache[ptr]
+
+
+def read_hp(handle, rdram_base: int, slot: int) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
+    """(current, max) HP per body part, or None."""
+    hp = find_char_hp(handle, rdram_base, slot)
+    if hp is None:
+        return None
+    raw = read_bytes(handle, rdram_base + hp + OFF_HP_CUR, 16)
+    if not raw:
+        return None
+    vals = struct.unpack("<8h", raw)
+    return vals[:4], vals[4:]
+
+
+def _write_hp(handle, rdram_base: int, slot: int, values) -> bool:
+    hp = find_char_hp(handle, rdram_base, slot)
+    if hp is None:
         return False
-    ok = True
-    for off in [OFF_DMG_HEAD, OFF_DMG_BODY, OFF_DMG_LARM, OFF_DMG_RARM, OFF_DMG_LLEG, OFF_DMG_RLEG, OFF_HEALTH]:
-        ok = ok and write_float(handle, rdram_base + ptr + off, 0.0)
-    return ok
+    return write_bytes(handle, rdram_base + hp + OFF_HP_CUR, struct.pack("<4h", *values))
 
 
-def max_spirit(handle, rdram_base: int, slot: int) -> bool:
-    """Max out spirit/momentum meter for the given character slot."""
-    ptr = get_char_ptr(handle, rdram_base, slot)
-    if ptr is None:
+def heal(handle, rdram_base: int, slot: int) -> bool:
+    """Restore every body part to max HP."""
+    hp = read_hp(handle, rdram_base, slot)
+    if hp is None:
         return False
-    ok = write_float(handle, rdram_base + ptr + OFF_SPIRIT, 300.0)
-    ok = ok and write_u32(handle, rdram_base + ptr + OFF_SPIRIT_STATE, 1)
-    return ok
+    return _write_hp(handle, rdram_base, slot, hp[1])
 
 
-def drain_spirit(handle, rdram_base: int, slot: int) -> bool:
-    """Drain spirit/momentum meter to 0 (danger zone) for the given slot."""
-    ptr = get_char_ptr(handle, rdram_base, slot)
-    if ptr is None:
-        return False
-    ok = write_float(handle, rdram_base + ptr + OFF_SPIRIT, 0.0)
-    ok = ok and write_u32(handle, rdram_base + ptr + OFF_SPIRIT_STATE, 2)
-    return ok
-
-
-def max_damage_opponent(handle, rdram_base: int, slot: int) -> bool:
-    """Max out all body damage for the given slot (one-hit KO setup)."""
-    ptr = get_char_ptr(handle, rdram_base, slot)
-    if ptr is None:
-        return False
-    ok = True
-    for off in [OFF_DMG_HEAD, OFF_DMG_BODY, OFF_DMG_LARM, OFF_DMG_RARM, OFF_DMG_LLEG, OFF_DMG_RLEG]:
-        ok = ok and write_float(handle, rdram_base + ptr + off, 500.0)
-    ok = ok and write_float(handle, rdram_base + ptr + OFF_HEALTH, 500.0)
-    return ok
-
-
-def restore_stamina(handle, rdram_base: int, slot: int) -> bool:
-    """Restore stamina to full."""
-    ptr = get_char_ptr(handle, rdram_base, slot)
-    if ptr is None:
-        return False
-    return write_float(handle, rdram_base + ptr + OFF_STAMINA, 100.0)
+def one_hit_ko(handle, rdram_base: int, slot: int) -> bool:
+    """Drop every body part to 1 HP, so the next hit or pin finishes them."""
+    return _write_hp(handle, rdram_base, slot, (1, 1, 1, 1))
 
 
 def set_money(handle, rdram_base: int, amount: int = 999999) -> bool:
@@ -176,36 +187,34 @@ def set_money(handle, rdram_base: int, amount: int = 999999) -> bool:
     return ok
 
 
-def fill_smackdown_meter(handle, rdram_base: int, slot: int) -> bool:
-    """Fill the SmackDown/Special meter and enable finisher for the given slot."""
+def read_smackdown(handle, rdram_base: int, slot: int) -> tuple[int, int, int] | None:
+    """(stock, max_stock, partial) for the SmackDown meter, or None."""
     ptr = get_char_ptr(handle, rdram_base, slot)
     if ptr is None:
+        return None
+    raw = read_bytes(handle, rdram_base + ptr + OFF_SD_STOCK, 12)
+    if not raw:
+        return None
+    return struct.unpack("<3i", raw)
+
+
+def fill_smackdown_meter(handle, rdram_base: int, slot: int) -> bool:
+    """Fill every SmackDown slot, so finishers are available."""
+    sd = read_smackdown(handle, rdram_base, slot)
+    if sd is None:
         return False
-    ok = write_float(handle, rdram_base + ptr + OFF_SPIRIT, 300.0)
-    ok = ok and write_u32(handle, rdram_base + ptr + OFF_SPIRIT_STATE, 1)
-    ok = ok and write_u32(handle, rdram_base + ptr + OFF_CHAR_USED, 0)
-    return ok
+    ptr = get_char_ptr(handle, rdram_base, slot)
+    full = sd[1] if 0 < sd[1] <= 9 else 5
+    return write_u32(handle, rdram_base + ptr + OFF_SD_STOCK, full)
 
 
 def drain_smackdown_meter(handle, rdram_base: int, slot: int) -> bool:
-    """Drain the SmackDown/Special meter to danger zone for the given slot."""
+    """Empty the SmackDown meter (no stock, no partial fill)."""
     ptr = get_char_ptr(handle, rdram_base, slot)
     if ptr is None:
         return False
-    ok = write_float(handle, rdram_base + ptr + OFF_SPIRIT, 0.0)
-    ok = ok and write_u32(handle, rdram_base + ptr + OFF_SPIRIT_STATE, 2)
-    return ok
-
-
-def infinite_finisher(handle, rdram_base: int, slot: int) -> bool:
-    """Keep finisher available (reset used counter, keep spirit in Special state)."""
-    ptr = get_char_ptr(handle, rdram_base, slot)
-    if ptr is None:
-        return False
-    ok = write_u32(handle, rdram_base + ptr + OFF_CHAR_USED, 0)
-    ok = ok and write_float(handle, rdram_base + ptr + OFF_SPIRIT, 300.0)
-    ok = ok and write_u32(handle, rdram_base + ptr + OFF_SPIRIT_STATE, 1)
-    return ok
+    return write_bytes(handle, rdram_base + ptr + OFF_SD_STOCK, struct.pack("<i", 0)) and \
+        write_bytes(handle, rdram_base + ptr + OFF_SD_PART, struct.pack("<i", 0))
 
 
 def no_count_out(handle, rdram_base: int) -> bool:
@@ -274,15 +283,10 @@ def read_match_info(handle, rdram_base: int) -> dict:
             "ptr": ptr,
             "roster_id": get_char_roster_id(handle, rdram_base, ptr),
         }
-        # Read damage values
-        for name, off in [("head", OFF_DMG_HEAD), ("body", OFF_DMG_BODY),
-                          ("larm", OFF_DMG_LARM), ("rarm", OFF_DMG_RARM),
-                          ("lleg", OFF_DMG_LLEG), ("rleg", OFF_DMG_RLEG),
-                          ("health", OFF_HEALTH)]:
-            char_info[name] = read_float(handle, rdram_base + ptr + off)
-        char_info["spirit"] = read_float(handle, rdram_base + ptr + OFF_SPIRIT)
-        char_info["spirit_state"] = read_u32(handle, rdram_base + ptr + OFF_SPIRIT_STATE)
-        char_info["stamina"] = read_float(handle, rdram_base + ptr + OFF_STAMINA)
+        char_info["referee"] = is_referee(handle, rdram_base, ptr)
+        if not char_info["referee"]:
+            char_info["hp"] = read_hp(handle, rdram_base, i)
+            char_info["smackdown"] = read_smackdown(handle, rdram_base, i)
         chars.append(char_info)
     info["chars"] = chars
     return info
