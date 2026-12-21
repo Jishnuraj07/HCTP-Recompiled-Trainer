@@ -25,9 +25,9 @@ Works with the [HCTP Recompiled](https://github.com/BigDaddyJRich/hctp-recomp) W
 - **No Count-Out** (F8)
 - **Max Money** (F5) — sets ShopZone cash to $999,999
 
-### Match Info
-- Live health per body part and SmackDown! meter for every wrestler
-- Character slot and roster ID readout
+### Live match view
+- A card per wrestler, updated 4 times a second: overall health, a bar per body part, stored SmackDown! slots and the meter
+- The referee is never shown or affected
 
 HCTP has no stamina system, so there is no stamina cheat.
 
@@ -54,8 +54,9 @@ No game files are modified — everything is done through Windows `ReadProcessMe
    ```
    python trainer.py
    ```
-3. Click **Attach to Game**
-4. Use the buttons or hotkeys during a match
+3. The trainer attaches on launch if the game is already running; otherwise click **Attach**
+4. Use the buttons, or the hotkeys while playing: they work even while the game window has focus
+5. **On top** keeps the trainer above a windowed game
 
 > **Note:** The trainer may need to be run as Administrator if it can't open the game process.
 
