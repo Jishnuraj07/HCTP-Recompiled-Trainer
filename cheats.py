@@ -29,13 +29,17 @@ OFF_CHAR_ID = 0x30             # cast/roster code (u16)
 OFF_CHAR_TARGET = 0x3C         # target CChar pointer
 OFF_CHAR_MOTION = 0xA4         # current motion id
 OFF_CHAR_POS_PTR = 0xF0        # position vector pointer
-OFF_CHAR_FLAG166 = 0x172       # flag byte (reversal vulnerability)
-OFF_CHAR_FLAG167 = 0x173       # target flag byte
+# Written every frame by GetPlace 0x1e0dc0: 0 = in ring, 1 = ringside floor, 11 = far outside.
+# Never write it: a wrong value makes the game treat the wrestler as outside the ring.
+OFF_CHAR_PLACE = 0x172
 OFF_CHAR_FIGHT_BITS = 0x18A    # CMot::Fight bit 3
 OFF_CHAR_PAD_ON = 0x1DA        # newly pressed buttons (u16)
 OFF_CHAR_FINISHER = 0x240      # finisher id (Chk_SmackDown)
 OFF_CHAR_USED = 0x244          # once-per-finisher counter
 OFF_CHAR_SLOT = 0x390          # match slot index
+
+REFEREE_IDS = (0x13EC, 0x13F6)  # IsHebner 0x1b9a10
+RING_HALF_SIZE = 32.0           # GetPlace: in ring while |x| <= 32 and |z| <= 32
 
 # Body damage offsets within CChar (HCTP body-part damage system)
 # These are float values: 0.0 = no damage, higher = more damaged
@@ -93,7 +97,7 @@ def find_player_slots(handle, rdram_base: int) -> tuple[int | None, list[int]]:
     opp_idxs = []
     for i in range(min(n, 8)):
         ptr = get_char_ptr(handle, rdram_base, i)
-        if ptr is None:
+        if ptr is None or is_referee(handle, rdram_base, ptr):
             continue
         slot = read_u32(handle, rdram_base + ptr + OFF_CHAR_SLOT)
         if slot is None:
@@ -104,9 +108,11 @@ def find_player_slots(handle, rdram_base: int) -> tuple[int | None, list[int]]:
             opp_idxs.append(i)
     if p1_idx is None:
         p1_idx = 0
-    if not opp_idxs:
-        opp_idxs = [i for i in range(min(n, 8)) if i != p1_idx]
     return p1_idx, opp_idxs
+
+
+def is_referee(handle, rdram_base: int, char_ptr: int) -> bool:
+    return get_char_roster_id(handle, rdram_base, char_ptr) in REFEREE_IDS
 
 
 # --- Cheat Functions ---
@@ -191,27 +197,6 @@ def drain_smackdown_meter(handle, rdram_base: int, slot: int) -> bool:
     return ok
 
 
-def easy_reversal(handle, rdram_base: int, slot: int) -> bool:
-    """Make reversals easier for the given slot by setting fight/vulnerability flags."""
-    ptr = get_char_ptr(handle, rdram_base, slot)
-    if ptr is None:
-        return False
-    ok = write_u8(handle, rdram_base + ptr + OFF_CHAR_FLAG166, 0)
-    ok = ok and write_u8(handle, rdram_base + ptr + OFF_CHAR_FIGHT_BITS,
-                         read_u8(handle, rdram_base + ptr + OFF_CHAR_FIGHT_BITS) or 0)
-    return ok
-
-
-def weaken_opponent_reversal(handle, rdram_base: int, slot: int) -> bool:
-    """Make opponent unable to reverse by setting their vulnerability flags high."""
-    ptr = get_char_ptr(handle, rdram_base, slot)
-    if ptr is None:
-        return False
-    ok = write_u8(handle, rdram_base + ptr + OFF_CHAR_FLAG166, 1)
-    ok = ok and write_u8(handle, rdram_base + ptr + OFF_CHAR_FLAG167, 1)
-    return ok
-
-
 def infinite_finisher(handle, rdram_base: int, slot: int) -> bool:
     """Keep finisher available (reset used counter, keep spirit in Special state)."""
     ptr = get_char_ptr(handle, rdram_base, slot)
@@ -263,12 +248,11 @@ def teleport_to_ring(handle, rdram_base: int, slot: int) -> bool:
     return set_char_position(handle, rdram_base, slot, 0.0, 0.0)
 
 
-def teleport_opp_to_p1(handle, rdram_base: int, p1_slot: int, opp_slot: int) -> bool:
-    """Teleport opponent near P1's position."""
-    p1_pos = get_char_position(handle, rdram_base, p1_slot)
-    if p1_pos is None:
-        return teleport_to_ring(handle, rdram_base, opp_slot)
-    return set_char_position(handle, rdram_base, opp_slot, p1_pos[0] + 1.0, p1_pos[1])
+def is_outside_ring(handle, rdram_base: int, slot: int) -> bool:
+    pos = get_char_position(handle, rdram_base, slot)
+    if pos is None:
+        return False
+    return abs(pos[0]) > RING_HALF_SIZE or abs(pos[1]) > RING_HALF_SIZE
 
 
 def read_match_info(handle, rdram_base: int) -> dict:
