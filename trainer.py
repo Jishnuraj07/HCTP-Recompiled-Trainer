@@ -19,6 +19,8 @@ from cheats import (
     fill_smackdown_meter, drain_smackdown_meter,
     easy_reversal, weaken_opponent_reversal,
     infinite_finisher, no_count_out,
+    teleport_to_ring, teleport_opp_to_p1,
+    get_char_position,
 )
 
 GAME_PROCESS = "WWE SmackDown"
@@ -41,6 +43,7 @@ class TrainerApp:
         self.freeze_p1_stamina = False
         self.freeze_p1_finisher = False
         self.freeze_easy_reversal = False
+        self.freeze_keep_in_ring = False
         self.freeze_active = False
 
         self._build_ui()
@@ -89,7 +92,7 @@ class TrainerApp:
         # Hotkey info
         hk_frame = tk.Frame(self.root, bg="#1a1a2e")
         hk_frame.pack(fill="x", padx=20, pady=(0, 5))
-        ttk.Label(hk_frame, text="F1=Health  F2=Spirit  F3=Stamina  F4=KO Opp  F5=$$$  F6=Finisher  F7=Reversal  F8=No Count-Out",
+        ttk.Label(hk_frame, text="F1=Health F2=Spirit F3=Stamina F4=KO Opp F5=$$$ F6=Finisher F7=Reversal F8=No Count-Out F9=In Ring",
                   style="Hot.TLabel").pack(anchor="w")
 
         # Player 1 cheats
@@ -162,6 +165,14 @@ class TrainerApp:
         ttk.Button(opp_row2, text="Heal Opponent", style="Cheat.TButton",
                    command=self._heal_first_opponent).pack(side="left", padx=5)
 
+        opp_row3 = tk.Frame(opp_inner, bg="#16213e")
+        opp_row3.pack(fill="x", pady=2)
+        self.keep_in_ring_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(opp_row3, text="Keep Opp In Ring [F9]",
+                        variable=self.keep_in_ring_var, command=self._toggle_keep_in_ring).pack(side="left", padx=5)
+        ttk.Button(opp_row3, text="Teleport Opp to Ring", style="Cheat.TButton",
+                   command=self._teleport_opp_to_ring).pack(side="left", padx=5)
+
         # Match Rules & Season
         rules_frame = ttk.LabelFrame(self.root, text=" Match Rules & Season ", style="Section.TLabelframe")
         rules_frame.pack(fill="x", padx=20, pady=5)
@@ -196,6 +207,7 @@ class TrainerApp:
         self.root.bind("<F6>", lambda e: self._toggle_var(self.p1_finisher_var, self._toggle_p1_finisher))
         self.root.bind("<F7>", lambda e: self._toggle_var(self.p1_reversal_var, self._toggle_easy_reversal))
         self.root.bind("<F8>", lambda e: self._no_count_out())
+        self.root.bind("<F9>", lambda e: self._toggle_var(self.keep_in_ring_var, self._toggle_keep_in_ring))
 
     def _toggle_var(self, var, callback):
         var.set(not var.get())
@@ -244,11 +256,13 @@ class TrainerApp:
         self.freeze_p1_stamina = False
         self.freeze_p1_finisher = False
         self.freeze_easy_reversal = False
+        self.freeze_keep_in_ring = False
         self.p1_health_var.set(False)
         self.p1_spirit_var.set(False)
         self.p1_stamina_var.set(False)
         self.p1_finisher_var.set(False)
         self.p1_reversal_var.set(False)
+        self.keep_in_ring_var.set(False)
         if self.handle:
             close_process(self.handle)
         self.handle = None
@@ -293,6 +307,17 @@ class TrainerApp:
             self.status_label.config(text="Count-out disabled!", style="StatusOK.TLabel")
         else:
             self.status_label.config(text="No count-out failed", style="Status.TLabel")
+
+    def _toggle_keep_in_ring(self):
+        self.freeze_keep_in_ring = self.keep_in_ring_var.get()
+
+    def _teleport_opp_to_ring(self):
+        if not self._check_attached():
+            return
+        opps = self._get_opp_slots()
+        for opp in opps:
+            teleport_to_ring(self.handle, self.rdram_base, opp)
+        self.status_label.config(text="Opponents teleported to ring!", style="StatusOK.TLabel")
 
     def _ko_first_opponent(self):
         if not self._check_attached():
@@ -416,6 +441,13 @@ class TrainerApp:
                             easy_reversal(self.handle, self.rdram_base, p1)
                             for opp in opps:
                                 weaken_opponent_reversal(self.handle, self.rdram_base, opp)
+                        if self.freeze_keep_in_ring:
+                            for opp in opps:
+                                pos = get_char_position(self.handle, self.rdram_base, opp)
+                                if pos is not None:
+                                    x, z = pos
+                                    if abs(x) > 15.0 or abs(z) > 15.0:
+                                        teleport_to_ring(self.handle, self.rdram_base, opp)
                     except Exception:
                         pass
                 time.sleep(0.05)

@@ -228,6 +228,49 @@ def no_count_out(handle, rdram_base: int) -> bool:
     return write_u8(handle, rdram_base + ADDR_RULE_COUNTOUT, 0)
 
 
+def get_char_position(handle, rdram_base: int, slot: int) -> tuple[float, float] | None:
+    """Read character X,Z position. CChar+0xF0 is a pointer to pos vec (x +0, z +8)."""
+    ptr = get_char_ptr(handle, rdram_base, slot)
+    if ptr is None:
+        return None
+    pos_ptr = read_u32(handle, rdram_base + ptr + OFF_CHAR_POS_PTR)
+    if pos_ptr is None or pos_ptr == 0:
+        return None
+    pos_ptr &= 0x0FFFFFFF
+    x = read_float(handle, rdram_base + pos_ptr)
+    z = read_float(handle, rdram_base + pos_ptr + 8)
+    if x is None or z is None:
+        return None
+    return (x, z)
+
+
+def set_char_position(handle, rdram_base: int, slot: int, x: float, z: float) -> bool:
+    """Set character X,Z position. CChar+0xF0 is a pointer to pos vec (x +0, z +8)."""
+    ptr = get_char_ptr(handle, rdram_base, slot)
+    if ptr is None:
+        return False
+    pos_ptr = read_u32(handle, rdram_base + ptr + OFF_CHAR_POS_PTR)
+    if pos_ptr is None or pos_ptr == 0:
+        return False
+    pos_ptr &= 0x0FFFFFFF
+    ok = write_float(handle, rdram_base + pos_ptr, x)
+    ok = ok and write_float(handle, rdram_base + pos_ptr + 8, z)
+    return ok
+
+
+def teleport_to_ring(handle, rdram_base: int, slot: int) -> bool:
+    """Teleport character to ring center (0.0, 0.0)."""
+    return set_char_position(handle, rdram_base, slot, 0.0, 0.0)
+
+
+def teleport_opp_to_p1(handle, rdram_base: int, p1_slot: int, opp_slot: int) -> bool:
+    """Teleport opponent near P1's position."""
+    p1_pos = get_char_position(handle, rdram_base, p1_slot)
+    if p1_pos is None:
+        return teleport_to_ring(handle, rdram_base, opp_slot)
+    return set_char_position(handle, rdram_base, opp_slot, p1_pos[0] + 1.0, p1_pos[1])
+
+
 def read_match_info(handle, rdram_base: int) -> dict:
     """Read current match information."""
     info = {}
